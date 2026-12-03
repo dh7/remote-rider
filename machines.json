@@ -22,5 +22,13 @@
     "panels": [
       { "label": "Terminal", "port": 7681 }
     ]
+  },
+  {
+    "name": "evo-x2",
+    "display": "evo-x2",
+    "ip": "100.68.48.67",
+    "panels": [
+      { "label": "Terminal", "port": 7681 }
+    ]
   }
 ]
