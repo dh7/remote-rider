@@ -1040,3 +1040,5 @@ button.row-main:focus-visible { outline: none; }
   .queue-row .qstate { grid-column: 1 / -1; flex-direction: row; align-items: center; }
   #task-new { margin-left: 0; }
 }
+
+.latest-row .title .tab-name { color: var(--session-color, #c9d1ff); }

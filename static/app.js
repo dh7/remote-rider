@@ -1348,7 +1348,13 @@ function buildLatestRow(row) {
     when.append(badge);
     if (rowState.detail) when.append(latestEl('span', 'state-detail', rowState.detail));
   }
-  main.append(when, latestEl('span', 'title', row.title || row.name || row.session_id));
+  // Title prefixed with its byobu tab (tmux window) name, unless they're the same.
+  const titleEl = latestEl('span', 'title');
+  const titleText = row.title || row.name || row.session_id;
+  const tab = (row.tmux_window_name || '').trim();
+  if (tab && tab !== titleText) titleEl.append(latestEl('span', 'tab-name', tab), document.createTextNode(' · '));
+  titleEl.append(document.createTextNode(titleText));
+  main.append(when, titleEl);
 
   const folder = row.cwd.split('/').filter(Boolean).pop() || row.cwd;
   let where;
@@ -1357,7 +1363,7 @@ function buildLatestRow(row) {
       ? `background · ${folder} · opens in ${row.workspace_display}`
       : `background · ${folder} · no workspace for this folder, use: claude attach ${row.job_id}`;
   } else if (row.workspace) {
-    where = `${row.workspace_display} › ${row.tmux_window_name} · ${folder}`;
+    where = `${row.workspace_display} · ${folder}`;
   } else {
     where = `${folder} · ${row.tmux_session ? `tmux ${row.tmux_session}, no workspace` : 'not in tmux, nothing to open'}`;
   }
