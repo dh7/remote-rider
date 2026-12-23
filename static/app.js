@@ -1097,6 +1097,7 @@ async function applyDeepLink() {
 let latestTimer = null;
 let latestRows = [];
 let latestPriorities = {};  // Claude session id -> P0..P2
+let latestPins = [];        // Claude session ids pinned on top (shared, saved on the hub)
 let latestHost = '';
 
 // "Done" = went idle after you last saw it. Seen = clicked here, or its tmux window
@@ -1235,6 +1236,18 @@ function workspaceColor(name) {
   return workspace ? colorForSession(workspace) : '';
 }
 
+async function saveSessionPin(sessionId, pinned) {
+  latestPins = latestPins.filter((id) => id !== sessionId).concat(pinned ? [sessionId] : []);
+  renderLatest();
+  try {
+    const data = await apiJson('/claude/pins', { method: 'POST', body: JSON.stringify({ session_id: sessionId, pinned }) });
+    latestPins = data.pins;
+  } catch (err) {
+    latestFlash(`Couldn't save the pin: ${err.message}`, true);
+  }
+  renderLatest();
+}
+
 async function saveSessionPriority(sessionId, priority) {
   if (priority) latestPriorities[sessionId] = priority;
   else delete latestPriorities[sessionId];
@@ -1352,6 +1365,14 @@ function buildLatestRow(row) {
   if (row.last_prompt) main.append(latestEl('span', 'prompt', `› ${row.last_prompt}`));
 
   const prio = latestEl('div', 'row-prio');
+  const pinned = latestPins.includes(row.session_id);
+  if (pinned) node.classList.add('pinned');
+  const pin = latestEl('button', `pin-btn${pinned ? ' on' : ''}`, '📌');
+  pin.type = 'button';
+  pin.title = pinned ? 'Unpin' : 'Pin to the top';
+  pin.setAttribute('aria-pressed', String(pinned));
+  pin.onclick = () => saveSessionPin(row.session_id, !pinned);
+  prio.append(pin);
   const select = prioritySelect(latestPriorities[row.session_id], projectPriority(row),
     (value) => saveSessionPriority(row.session_id, value));
   select.title = 'Session priority';
@@ -1372,8 +1393,19 @@ function renderLatest() {
   if (pickerOpen()) return;
   renderLatestControls();
 
-  const rows = filterLatest(sortLatest(latestRows));
+  // Pinned sessions: always on top, whatever the filters, oldest pin first.
+  const pinnedRows = latestPins.map((id) => latestRows.find((r) => r.session_id === id)).filter(Boolean);
+  const rows = filterLatest(sortLatest(latestRows.filter((r) => !latestPins.includes(r.session_id))));
   const items = [];
+  if (pinnedRows.length) {
+    items.push(latestEl('li', 'latest-group pinned-head', '📌 Pinned'));
+    pinnedRows.forEach((row) => {
+      const item = document.createElement('li');
+      item.append(buildLatestRow(row));
+      items.push(item);
+    });
+    if (rows.length && latestPrefs.sort !== 'project') items.push(latestEl('li', 'latest-group', 'Others'));
+  }
   let group = null;
   rows.forEach((row) => {
     if (latestPrefs.sort === 'project' && row.workspace !== group) {
@@ -1395,7 +1427,8 @@ function renderLatest() {
   if (counts.needs) parts.push(`${counts.needs} need you`);
   if (counts.working) parts.push(`${counts.working} working`);
   if (counts.done) parts.push(`${counts.done} done`);
-  const shown = rows.length === latestRows.length ? `${latestRows.length}` : `${rows.length} of ${latestRows.length}`;
+  const visible = rows.length + pinnedRows.length;
+  const shown = visible === latestRows.length ? `${latestRows.length}` : `${visible} of ${latestRows.length}`;
   document.getElementById('latest-meta').textContent = [...parts, `${shown} running on ${latestHost}`].join(' · ');
 }
 
@@ -1428,6 +1461,7 @@ async function refreshLatest() {
     const data = await response.json();
     latestRows = data.sessions;
     latestPriorities = data.priorities || latestPriorities;
+    latestPins = data.pins || latestPins;
     latestHost = data.host;
     latestRows.forEach((row) => { if (row.on_screen) markSeen(row.session_id); });
     saveSeen(latestRows);

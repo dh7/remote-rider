@@ -47,6 +47,11 @@ class ClaudeAttachRequest(BaseModel):
     session_id: str = Field(min_length=36, max_length=36)
 
 
+class ClaudePinRequest(BaseModel):
+    session_id: str = Field(min_length=1, max_length=200)
+    pinned: bool
+
+
 class ClaudePriorityRequest(BaseModel):
     session_id: str = Field(min_length=1, max_length=200)
     priority: Literal["P0", "P1", "P2"] | None = None

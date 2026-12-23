@@ -9,6 +9,7 @@ __pycache__/
 logs/
 service_registry.json
 claude_priorities.json
+claude_pins.json
 .agents/
 .claude/
 .codex/

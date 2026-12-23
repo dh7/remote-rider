@@ -413,3 +413,11 @@ def test_editing_a_queued_task_can_clear_its_workspace(api):
     edited = api.patch(f"/queue/{task['id']}", json={"prompt": "p2", "workspace": None, "folder": None,
                                                     "machine": "gx10", "name": "n"}).json()["task"]
     assert (edited["prompt"], edited["workspace"], edited["folder"], edited["machine"], edited["name"]) == ("p2", None, None, "gx10", "n")
+
+
+def test_pins_round_trip(api, tmp_path, monkeypatch):
+    monkeypatch.setattr(claude_sessions, "PINS_FILE", tmp_path / "pins.json")
+    assert api.post("/claude/pins", json={"session_id": "a", "pinned": True}).json()["pins"] == ["a"]
+    assert api.post("/claude/pins", json={"session_id": "b", "pinned": True}).json()["pins"] == ["a", "b"]
+    assert api.post("/claude/pins", json={"session_id": "a", "pinned": True}).json()["pins"] == ["b", "a"]
+    assert api.post("/claude/pins", json={"session_id": "b", "pinned": False}).json()["pins"] == ["a"]

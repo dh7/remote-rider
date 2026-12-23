@@ -24,7 +24,9 @@ from claude_sessions import launch_window as _claude_launch_window
 from claude_sessions import list_dirs as _list_dirs
 from claude_sessions import procs_alive as _procs_alive
 from claude_sessions import list_sessions as _list_claude_sessions
+from claude_sessions import load_pins as _load_claude_pins
 from claude_sessions import load_priorities as _load_claude_priorities
+from claude_sessions import set_pin as _set_claude_pin
 from claude_sessions import select_window as _select_tmux_window
 from claude_sessions import send_to_pane as _send_to_pane
 from claude_sessions import set_priority as _set_claude_priority
@@ -79,6 +81,7 @@ from models import (
     TmuxEnsureRequest,
     TmuxKillRequest,
     ClaudeAttachRequest,
+    ClaudePinRequest,
     ClaudePriorityRequest,
     TmuxSelectWindowRequest,
     TmuxSendKeysRequest,
@@ -383,6 +386,7 @@ def claude_sessions() -> dict[str, Any]:
     return {
         "sessions": _list_claude_sessions(_local_workspaces()),
         "priorities": _load_claude_priorities(),
+        "pins": _load_claude_pins(),
         "host": socket.gethostname(),
     }
 
@@ -404,6 +408,13 @@ def claude_attach(payload: ClaudeAttachRequest) -> dict[str, Any]:
     if window is None:
         raise HTTPException(status_code=500, detail="could not open a tmux window")
     return {"workspace": row["workspace"], "window": window}
+
+
+@app.post("/claude/pins")
+def claude_pins(payload: ClaudePinRequest) -> dict[str, Any]:
+    """Pin a session to the top of the Sessions view (or unpin it)."""
+    _require_control_api()
+    return {"pins": _set_claude_pin(payload.session_id, payload.pinned)}
 
 
 @app.post("/claude/priorities")

@@ -23,6 +23,7 @@ from urllib.parse import parse_qs, urlsplit
 CLAUDE_HOME = Path.home() / ".claude"
 PRIORITIES_FILE = Path(__file__).parent / "claude_priorities.json"
 PRIORITY_VALUES = ("P0", "P1", "P2")
+PINS_FILE = Path(__file__).parent / "claude_pins.json"
 _PRIORITIES_LOCK = threading.Lock()
 WINDOW_ID_RE = re.compile(r"^@[0-9]+$")
 JOB_ID_RE = re.compile(r"^[0-9a-z][0-9a-z-]{0,63}$")
@@ -302,6 +303,28 @@ def set_priority(session_id: str, priority: str | None, path: Path = PRIORITIES_
         tmp.write_text(json.dumps(table, indent=2, sort_keys=True) + "\n")
         os.replace(tmp, path)
     return table
+
+
+def load_pins(path: Path | None = None) -> list[str]:
+    """Claude session ids pinned to the top of the Sessions view, oldest pin first."""
+    try:
+        raw = json.loads((path or PINS_FILE).read_text())
+    except (OSError, ValueError):
+        return []
+    return [str(x) for x in raw if isinstance(x, str)] if isinstance(raw, list) else []
+
+
+def set_pin(session_id: str, pinned: bool, path: Path | None = None) -> list[str]:
+    """Pin or unpin one session and return all pins."""
+    path = path or PINS_FILE
+    with _PRIORITIES_LOCK:
+        pins = [p for p in load_pins(path) if p != session_id]
+        if pinned:
+            pins.append(session_id)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(pins, indent=2) + "\n")
+        os.replace(tmp, path)
+    return pins
 
 
 def _transcript(session_id: str, claude_home: Path) -> Path | None:
