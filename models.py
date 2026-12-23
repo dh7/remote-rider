@@ -206,6 +206,14 @@ class ClaudeStartRequest(BaseModel):
     folder: str | None = Field(default=None, max_length=2000)
     priority: Priority | None = None
     autonomous: bool = False
+    task_id: str | None = Field(default=None, max_length=40)  # a queued task this runs
+
+
+class ClaudeSendRequest(BaseModel):
+    """Control: type a prompt into a running Claude session (the Sessions view's Send to)."""
+    session_id: str = Field(min_length=1, max_length=200)
+    prompt: str = Field(min_length=1, max_length=100_000)
+    task_id: str | None = Field(default=None, max_length=40)  # a queued task this runs
 
 
 class ProcRef(BaseModel):

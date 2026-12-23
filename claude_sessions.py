@@ -12,6 +12,8 @@ import shlex
 import shutil
 import subprocess
 import threading
+import time
+import uuid
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
@@ -50,21 +52,22 @@ def _tmux_panes() -> dict[str, dict[str, str]]:
         return {}
     fmt = "\t".join([
         "#{pane_tty}", "#{session_attached}", "#{window_active}", "#{session_name}",
-        "#{window_id}", "#{pane_current_path}", "#{window_name}",
+        "#{window_id}", "#{pane_current_path}", "#{pane_id}", "#{window_name}",
     ])
     result = subprocess.run(
         ["tmux", "list-panes", "-a", "-F", fmt], capture_output=True, text=True, check=False
     )
     panes: dict[str, dict[str, Any]] = {}
     for line in result.stdout.splitlines():
-        parts = line.split("\t", 6)
-        if len(parts) == 7:
+        parts = line.split("\t", 7)
+        if len(parts) == 8:
             panes[parts[0]] = {
                 "on_screen": parts[1] not in ("", "0") and parts[2] == "1",
                 "session": parts[3],
                 "window": parts[4],
                 "path": parts[5],
-                "window_name": parts[6],
+                "pane": parts[6],
+                "window_name": parts[7],
             }
     return panes
 
@@ -185,6 +188,34 @@ def launch_window(
         return window
     prompt_file.unlink(missing_ok=True)
     return None
+
+
+PANE_ID_RE = re.compile(r"^%[0-9]+$")
+
+
+def send_to_pane(pane: str, text: str) -> bool:
+    """Type `text` into a running Claude's tmux pane and press Enter.
+
+    It goes in as one bracketed paste (from a tmux buffer, never a shell string), so
+    newlines stay part of the message instead of submitting it early. If Claude is busy,
+    it queues the message like typed input.
+    """
+    if not PANE_ID_RE.match(pane) or not shutil.which("tmux"):
+        return False
+    buffer = f"rr-send-{uuid.uuid4().hex[:8]}"
+    loaded = subprocess.run(["tmux", "load-buffer", "-b", buffer, "-"], input=text,
+                            capture_output=True, text=True, check=False)
+    if loaded.returncode != 0:
+        return False
+    pasted = subprocess.run(["tmux", "paste-buffer", "-d", "-p", "-b", buffer, "-t", pane],
+                            capture_output=True, text=True, check=False)
+    if pasted.returncode != 0:
+        subprocess.run(["tmux", "delete-buffer", "-b", buffer], capture_output=True, check=False)
+        return False
+    time.sleep(0.3)  # let the TUI take the paste before Enter
+    entered = subprocess.run(["tmux", "send-keys", "-t", pane, "Enter"],
+                             capture_output=True, text=True, check=False)
+    return entered.returncode == 0
 
 
 def procs_alive(procs: list[tuple[int, str | None]]) -> list[bool]:
@@ -408,6 +439,7 @@ def list_sessions(
             "tmux_session": pane["session"] if pane else None,
             "tmux_window": pane["window"] if pane else None,
             "tmux_window_name": pane["window_name"] if pane else None,
+            "tmux_pane": pane.get("pane") if pane else None,
             "workspace": workspace["name"] if workspace else None,
             "workspace_display": (workspace.get("display") or workspace["name"]) if workspace else None,
             "workspace_priority": workspace.get("priority") if workspace else None,

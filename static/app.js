@@ -1479,6 +1479,7 @@ let queueTasks = [];
 let taskOptions = null;            // {machines, workspaces} from /claude/launch-options
 let taskFolderTouched = false;     // folder typed/browsed by hand (sent with Queue)
 let taskWorkspaceTouched = false;  // workspace picked by hand (sent with Queue; a pre-pick isn't)
+let editingTask = null;            // the waiting queued task the popup is editing, if any
 let latestFlashTimer = null;
 
 function latestFlash(text, isError = false) {
@@ -1509,7 +1510,8 @@ function taskEls() {
     workspace: $('task-workspace'), priority: $('task-priority'), folder: $('task-folder'),
     browse: $('task-browse'), dirs: $('task-dirs'), dirsPath: $('task-dirs-path'), dirsList: $('task-dirs-list'),
     autonomous: $('task-autonomous'), hint: $('task-hint'), error: $('task-error'),
-    start: $('task-start'), queue: $('task-queue'), cancel: $('task-cancel'),
+    start: $('task-start'), queue: $('task-queue'), send: $('task-send'), cancel: $('task-cancel'),
+    session: $('task-session'), title: $('task-title'),
   };
 }
 
@@ -1535,6 +1537,29 @@ function fillTaskWorkspaces() {
   els.workspace.value = rows.some((w) => w.name === current) ? current : '';
 }
 
+// Running sessions on this computer that have a terminal to type into; the chosen
+// workspace's sessions first, then most recently active.
+function fillTaskSessions() {
+  const els = taskEls();
+  const current = els.session.value;
+  const ws = els.workspace.value;
+  const rows = latestRows.filter((r) => r.tmux_pane && !r.background)
+    .sort((a, b) => (b.workspace === ws) - (a.workspace === ws) || b.last_active - a.last_active);
+  const options = [['', rows.length ? 'Choose a session…' : 'No running session with a terminal']]
+    .concat(rows.map((r) => {
+      const where = r.workspace_display || (r.tmux_session ? `tmux ${r.tmux_session}` : '');
+      const what = r.title || r.name || r.session_id.slice(0, 8);
+      return [r.session_id, `${where} › ${r.tmux_window_name || '?'} · ${what}`.slice(0, 110)];
+    }));
+  els.session.replaceChildren(...options.map(([value, label]) => {
+    const option = document.createElement('option');
+    option.value = value;
+    option.textContent = label;
+    return option;
+  }));
+  els.session.value = rows.some((r) => r.session_id === current) ? current : '';
+}
+
 function selectedTaskWorkspace() {
   const name = taskEls().workspace.value;
   return (taskOptions?.workspaces || []).find((w) => w.name === name) || null;
@@ -1558,9 +1583,12 @@ function updateTaskHint() {
   } else {
     parts.push('Queue: choose a computer.');
   }
+  const local = (taskOptions?.machines || []).find((m) => m.local);
+  if (els.session.value) parts.push('Send to: types it into the chosen session.');
   els.hint.textContent = parts.join(' ');
   els.start.disabled = !workspace;
   els.queue.disabled = !machine;
+  els.send.disabled = !els.session.value || Boolean(machine && local && machine !== local.name);
 }
 
 function onTaskWorkspaceChange() {
@@ -1579,6 +1607,7 @@ function onTaskWorkspaceChange() {
     els.folder.placeholder = '~';
   }
   els.dirs.hidden = true;
+  fillTaskSessions();
   updateTaskHint();
 }
 
@@ -1619,12 +1648,25 @@ async function browseTaskDirs(path) {
   }
 }
 
-async function openTaskModal() {
+// task: a queued task to reopen. A waiting one is edited in place (Queue saves it,
+// Start / Send to run it and mark it done); any other one is copied into a new task.
+async function openTaskModal(task = null) {
   const els = taskEls();
   taskError('');
   taskFolderTouched = false;
   taskWorkspaceTouched = false;
+  editingTask = task && task.status === 'waiting' ? task : null;
   els.form.reset();
+  els.title.textContent = editingTask ? 'Edit queued task' : task ? 'New task (copy)' : 'New task';
+  els.queue.textContent = editingTask ? 'Save' : 'Queue';
+  els.queue.title = editingTask ? 'Save your changes; it stays in the queue'
+    : 'Save it; an agent on that computer will pull it';
+  if (task) {
+    els.prompt.value = task.prompt || '';
+    els.name.value = task.name || '';
+    els.priority.value = task.priority || '';
+    els.autonomous.checked = Boolean(task.autonomous);
+  }
   els.dirs.hidden = true;
   els.modal.classList.add('open');
   els.prompt.focus();
@@ -1641,6 +1683,20 @@ async function openTaskModal() {
     option.textContent = label;
     return option;
   }));
+  if (task) {
+    els.machine.value = taskOptions.machines.some((m) => m.name === task.machine) ? task.machine : '';
+    fillTaskWorkspaces();
+    if (task.workspace && taskOptions.workspaces.some((w) => w.name === task.workspace)) {
+      els.workspace.value = task.workspace;
+      taskWorkspaceTouched = true;
+    }
+    if (task.folder) {
+      els.folder.value = task.folder;
+      taskFolderTouched = true;
+    }
+    onTaskWorkspaceChange();
+    return;
+  }
   els.machine.value = local ? local.name : '';
   fillTaskWorkspaces();
   // Pre-pick the workspace you're in, if it's on that computer.
@@ -1652,11 +1708,12 @@ async function openTaskModal() {
 
 function closeTaskModal() {
   taskEls().modal.classList.remove('open');
+  editingTask = null;
 }
 
 function taskBusy(busy) {
   const els = taskEls();
-  [els.start, els.queue].forEach((b) => { b.disabled = busy; });
+  [els.start, els.queue, els.send].forEach((b) => { b.disabled = busy; });
   if (!busy) updateTaskHint();
 }
 
@@ -1667,21 +1724,48 @@ async function submitTask(mode) {
   const workspace = selectedTaskWorkspace();
   const priority = els.priority.value || null;
   const name = els.name.value.trim() || null;
+  const taskId = editingTask ? editingTask.id : null;
   taskError('');
   taskBusy(true);
   try {
-    if (mode === 'start') {
+    if (mode === 'send') {
+      const sessionId = els.session.value;
+      if (!sessionId) throw new Error('Choose the session to send to.');
+      const result = await apiJson('/claude/send', {
+        method: 'POST',
+        body: JSON.stringify({ session_id: sessionId, prompt, task_id: taskId }),
+      });
+      closeTaskModal();
+      latestFlash(`Sent to ${result.title}.`);
+      if (taskId) refreshQueue();
+      window.setTimeout(refreshLatest, 1500);
+    } else if (mode === 'start') {
       if (!workspace) throw new Error('Choose a workspace to start in.');
       const result = await apiJson('/claude/start', {
         method: 'POST',
         body: JSON.stringify({
-          workspace: workspace.name, prompt, name, priority,
+          workspace: workspace.name, prompt, name, priority, task_id: taskId,
           folder: els.folder.value.trim() || null, autonomous: els.autonomous.checked,
         }),
       });
       closeTaskModal();
+      if (taskId) refreshQueue();
       latestFlash(`Started in ${workspace.display} (${result.machine}), ${result.folder}.`);
       window.setTimeout(refreshLatest, 1500);
+    } else if (editingTask) {
+      if (!els.machine.value) throw new Error('Choose a computer for the queue.');
+      await apiJson(`/queue/${taskId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          prompt, name, priority, machine: els.machine.value,
+          workspace: workspace && taskWorkspaceTouched ? workspace.name : null,
+          folder: taskFolderTouched ? (els.folder.value.trim() || null) : null,
+          autonomous: els.autonomous.checked,
+        }),
+      });
+      closeTaskModal();
+      latestFlash('Queued task saved.');
+      refreshQueue();
     } else {
       if (!els.machine.value) throw new Error('Choose a computer for the queue.');
       const result = await apiJson('/queue', {
@@ -1706,7 +1790,7 @@ async function submitTask(mode) {
 
 function bindTaskForm() {
   const els = taskEls();
-  document.getElementById('task-new').onclick = openTaskModal;
+  document.getElementById('task-new').onclick = () => openTaskModal();
   els.cancel.onclick = closeTaskModal;
   els.modal.addEventListener('click', (e) => { if (e.target === els.modal) closeTaskModal(); });
   document.addEventListener('keydown', (e) => {
@@ -1718,6 +1802,8 @@ function bindTaskForm() {
   els.browse.onclick = () => browseTaskDirs(els.folder.value.trim() || selectedTaskWorkspace()?.folder || null);
   els.form.onsubmit = (e) => { e.preventDefault(); submitTask('start'); };
   els.queue.onclick = () => submitTask('queue');
+  els.send.onclick = () => submitTask('send');
+  els.session.onchange = updateTaskHint;
   els.prompt.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); submitTask('start'); }
   });
@@ -1757,6 +1843,13 @@ function buildQueueRow(task) {
   st.append(latestEl('span', '', timeAgo(since * 1000)));
 
   const main = latestEl('div', 'qmain');
+  if (task.status === 'waiting' || task.status === 'done') {
+    main.classList.add('clickable');
+    main.tabIndex = 0;
+    main.title = task.status === 'waiting' ? 'Open to edit, start or send it' : 'Open a copy as a new task';
+    main.onclick = () => openTaskModal(task);
+    main.onkeydown = (e) => { if (e.key === 'Enter') openTaskModal(task); };
+  }
   const wsSession = wsName && state.sessions.find((s) => s.name === wsName);
   const wsLabel = wsSession ? displayName(wsSession) : (run && run.workspace_display) || wsName;
   const head = latestEl('div', 'qhead');

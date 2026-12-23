@@ -79,13 +79,14 @@ def test_waiting_state_is_passed_through(tmp_path, monkeypatch):
 
 
 def test_tmux_panes_parses_window_names_with_separators(monkeypatch):
-    line = "/dev/pts/4\t1\t1\timg\t@7\t/code/img\ta|b\tc\n/dev/pts/5\t0\t1\tother\t@9\t/tmp\tx\n"
+    line = "/dev/pts/4\t1\t1\timg\t@7\t/code/img\t%3\ta|b\tc\n/dev/pts/5\t0\t1\tother\t@9\t/tmp\t%4\tx\n"
     monkeypatch.setattr(claude_sessions.shutil, "which", lambda _: "/usr/bin/tmux")
     monkeypatch.setattr(claude_sessions.subprocess, "run",
                         lambda *a, **k: type("R", (), {"stdout": line})())
     panes = claude_sessions._tmux_panes()
     assert panes["/dev/pts/4"] == {
-        "on_screen": True, "session": "img", "window": "@7", "path": "/code/img", "window_name": "a|b\tc",
+        "on_screen": True, "session": "img", "window": "@7", "path": "/code/img", "pane": "%3",
+        "window_name": "a|b\tc",
     }
     assert panes["/dev/pts/5"]["on_screen"] is False  # nobody attached
 

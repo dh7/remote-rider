@@ -264,6 +264,32 @@ def cancel(task_id: str, path: Path | None = None) -> dict[str, Any]:
         return task
 
 
+def get(task_id: str, path: Path | None = None) -> dict[str, Any]:
+    return _find(_load(path), task_id)
+
+
+def hand_off(task_id: str, taker: dict[str, Any], note: str | None = None,
+             path: Path | None = None) -> dict[str, Any]:
+    """A waiting task was run by hand (Start or Send to): done, recording which session got it."""
+    now = _now()
+    with _LOCK:
+        tasks = _load(path)
+        task = _find(tasks, task_id)
+        if task.get("status") != "waiting":
+            raise QueueError(409, f"task is {task.get('status')}, not waiting")
+        task.update(
+            status="done", done_at=now, updated_at=now, taken_at=now, lease_until=None,
+            taken_by={
+                "machine": taker.get("machine"), "session_id": taker.get("session_id"),
+                "pid": None, "proc_start": None, "name": taker.get("name"), "folder": taker.get("folder"),
+            },
+        )
+        if note:
+            task["note"] = note
+        _save(path, tasks)
+        return task
+
+
 def archive(task_id: str, path: Path | None = None) -> dict[str, Any]:
     """Hide a finished task from the Sessions view (it stays in the file until pruned)."""
     now = _now()

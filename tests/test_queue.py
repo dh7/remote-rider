@@ -196,10 +196,11 @@ def test_list_dirs_stays_inside_home(tmp_path):
 
 class _Run:
     def __init__(self, outputs):
-        self.outputs, self.calls = outputs, []
+        self.outputs, self.calls, self.inputs = outputs, [], []
 
-    def __call__(self, args, **_):
+    def __call__(self, args, **kwargs):
         self.calls.append(args)
+        self.inputs.append(kwargs.get("input"))
         return type("R", (), {"stdout": self.outputs.pop(0), "returncode": 0})()
 
 
@@ -353,3 +354,62 @@ def test_archive_only_finished_tasks(api):
     assert archived["archived"] is True and archived["status"] == "done"
     assert api.post(f"/queue/{task['id']}/archive").status_code == 200      # idempotent
     assert api.get("/queue").json()["tasks"][0]["archived"] is True        # still listed for agents
+
+
+# --- Send to / running a queued task by hand ---------------------------------------
+
+def test_send_to_pane_is_one_bracketed_paste_then_enter(monkeypatch):
+    run = _Run(["", "", ""])
+    monkeypatch.setattr(claude_sessions.shutil, "which", lambda _: "/usr/bin/tmux")
+    monkeypatch.setattr(claude_sessions.subprocess, "run", run)
+    monkeypatch.setattr(claude_sessions.time, "sleep", lambda _: None)
+    text = "line one\n$(rm -rf ~) 'q'"
+    assert claude_sessions.send_to_pane("%12", text) is True
+    load, paste, enter = run.calls
+    assert load[:3] == ["tmux", "load-buffer", "-b"] and load[-1] == "-"
+    assert paste[:2] == ["tmux", "paste-buffer"] and "-p" in paste and paste[-2:] == ["-t", "%12"]
+    assert enter == ["tmux", "send-keys", "-t", "%12", "Enter"]
+    assert run.inputs[0] == text                          # via stdin, never a shell line
+    assert claude_sessions.send_to_pane("bad;id", "x") is False
+
+
+SESSION_ROW = {"session_id": "s-1", "tmux_pane": "%5", "tmux_window": "@5", "workspace": "lab",
+               "title": "Fix the build", "name": "", "cwd": "/code/lab", "background": False}
+
+
+def test_send_types_into_the_session_and_hands_off_a_queued_task(api, monkeypatch):
+    import main
+    sent = []
+    monkeypatch.setattr(main, "_list_claude_sessions", lambda ws: [SESSION_ROW, {**SESSION_ROW, "session_id": "bg", "tmux_pane": None}])
+    monkeypatch.setattr(main, "_send_to_pane", lambda pane, text: sent.append((pane, text)) or True)
+    task = api.post("/queue", json={"prompt": "do x", "machine": "netochka"}).json()["task"]
+    r = api.post("/claude/send", json={"session_id": "s-1", "prompt": "do x", "task_id": task["id"]})
+    assert r.status_code == 200 and sent == [("%5", "do x")]
+    done = api.get("/queue").json()["tasks"][0]
+    assert done["status"] == "done" and done["taken_by"]["session_id"] == "s-1" and "Fix the build" in done["note"]
+    # the same task can't be run twice
+    assert api.post("/claude/send", json={"session_id": "s-1", "prompt": "x", "task_id": task["id"]}).status_code == 409
+    assert api.post("/claude/send", json={"session_id": "gone", "prompt": "x"}).status_code == 404
+    assert api.post("/claude/send", json={"session_id": "bg", "prompt": "x"}).status_code == 409
+    assert len(sent) == 1
+
+
+def test_start_with_a_queued_task_marks_it_done_and_linked(api, monkeypatch):
+    import main
+    monkeypatch.setattr(main, "_control_workspace", lambda name: {
+        "name": "lab", "display": "Lab", "machine": {"name": "netochka", "host": "100.119.43.10"}, "project": "/code/lab", "tabs": []})
+    monkeypatch.setattr(main, "_is_local_host", lambda host: True)
+    monkeypatch.setattr(main, "_ensure_tmux_session", lambda s, cwd=None: None)
+    monkeypatch.setattr(main, "_claude_launch_window", lambda *a, **k: "@46")
+    task = api.post("/queue", json={"prompt": "build", "machine": "netochka", "name": "b"}).json()["task"]
+    body = api.post("/claude/start", json={"workspace": "lab", "prompt": "build", "task_id": task["id"]}).json()
+    done = api.get("/queue").json()["tasks"][0]
+    assert done["status"] == "done" and done["taken_by"]["session_id"] == body["session_id"]
+    assert api.post("/claude/start", json={"workspace": "lab", "prompt": "x", "task_id": task["id"]}).status_code == 409
+
+
+def test_editing_a_queued_task_can_clear_its_workspace(api):
+    task = api.post("/queue", json={"prompt": "p", "machine": "netochka", "workspace": "lab", "folder": "/x"}).json()["task"]
+    edited = api.patch(f"/queue/{task['id']}", json={"prompt": "p2", "workspace": None, "folder": None,
+                                                    "machine": "gx10", "name": "n"}).json()["task"]
+    assert (edited["prompt"], edited["workspace"], edited["folder"], edited["machine"], edited["name"]) == ("p2", None, None, "gx10", "n")

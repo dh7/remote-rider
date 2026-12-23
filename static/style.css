@@ -1023,6 +1023,9 @@ button.row-main:focus-visible { outline: none; }
 .queue-row .qws.none { color: #6b7394; font-weight: 600; }
 .queue-row .qname { color: #c9d1ff; overflow-wrap: anywhere; }
 .queue-row .qopen { font-weight: 600; }
+.queue-row .qmain.clickable { cursor: pointer; border-radius: 4px; }
+.queue-row .qmain.clickable:hover .qprompt, .queue-row .qmain.clickable:focus-visible .qprompt { text-decoration: underline; text-decoration-color: #5b6290; }
+#task-session { width: 100%; }
 .queue-row .qprompt { font-weight: 600; overflow-wrap: anywhere; white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .queue-row .qwhere, .queue-row .qnote { color: #9a9ab8; font-size: 12px; overflow-wrap: anywhere; }
 .queue-row .qactions { display: flex; gap: 0.3rem; align-items: center; }

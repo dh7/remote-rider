@@ -13,7 +13,7 @@
   <link rel="icon" type="image/png" sizes="32x32" href="/static/favicon.png?v=10">
   <link rel="apple-touch-icon" href="/static/apple-touch-icon.png?v=10">
   <title>Remote Rider</title>
-  <link rel="stylesheet" href="/static/style.css?v=10">
+  <link rel="stylesheet" href="/static/style.css?v=11">
 </head>
 <body>
   <div id="sidebar">
@@ -295,7 +295,7 @@
 
   <div id="task-modal">
     <form id="task-card" autocomplete="off">
-      <h2>New task</h2>
+      <h2 id="task-title">New task</h2>
       <div class="form-row">
         <label for="task-prompt">Prompt</label>
         <textarea id="task-prompt" rows="6" placeholder="What should Claude do?" required></textarea>
@@ -334,17 +334,22 @@
           <ul id="task-dirs-list"></ul>
         </div>
       </div>
+      <div class="form-row">
+        <label for="task-session">Send to <span class="muted-note">(a running session on this computer)</span></label>
+        <select id="task-session"></select>
+      </div>
       <label class="task-check"><input id="task-autonomous" type="checkbox"> Autonomous: skip permission prompts (Start only)</label>
       <p id="task-hint" class="muted-note"></p>
       <p id="task-error" role="alert"></p>
       <div id="task-actions">
         <button id="task-cancel" class="secondary-btn" type="button">Cancel</button>
         <button id="task-queue" class="secondary-btn" type="button" title="Save it; an agent on that computer will pull it">Queue</button>
-        <button id="task-start" class="primary-btn" type="submit">Start</button>
+        <button id="task-send" class="secondary-btn" type="button" title="Type the prompt into the session chosen above">Send to</button>
+        <button id="task-start" class="primary-btn" type="submit" title="New window in the workspace, running claude with the prompt">Start</button>
       </div>
     </form>
   </div>
 
-  <script src="/static/app.js?v=19"></script>
+  <script src="/static/app.js?v=20"></script>
 </body>
 </html>

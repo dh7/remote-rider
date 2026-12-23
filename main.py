@@ -26,6 +26,7 @@ from claude_sessions import procs_alive as _procs_alive
 from claude_sessions import list_sessions as _list_claude_sessions
 from claude_sessions import load_priorities as _load_claude_priorities
 from claude_sessions import select_window as _select_tmux_window
+from claude_sessions import send_to_pane as _send_to_pane
 from claude_sessions import set_priority as _set_claude_priority
 from forwarded import ForwardedMiddleware, via_gateway
 
@@ -45,6 +46,7 @@ from host_utils import _is_local_host, _is_local_server, _normalize_host, _probe
 from models import (
     ClaudeAliveRequest,
     ClaudeLaunchRequest,
+    ClaudeSendRequest,
     ClaudeStartRequest,
     QueueAddRequest,
     QueueNextRequest,
@@ -273,8 +275,11 @@ Queue (prompts waiting for an agent; any agent can read and write):
   `rr-queue done "<one-line result>"`; repeat. Exit code 3 means the queue is empty.
 
 Start Claude now (what the Sessions view's + button does):
-- POST {base}/claude/start {{workspace, prompt, name?, folder?, priority?}} opens a new window in
+- POST {base}/claude/start {{workspace, prompt, name?, folder?, priority?, task_id?}} opens a new window in
   the workspace's byobu session running claude with the prompt (normal permissions).
+- POST {base}/claude/send {{session_id, prompt, task_id?}} types the prompt into a running Claude
+  session on the control machine (one from GET {base}/claude/sessions that has a tmux_pane).
+- task_id (start/send): run a waiting queued task by hand; it is marked done, linked to that session.
 - schedule fleet remote-stack update: POST {base}/admin/update-all-remotes
 - inspect local update diagnostics: POST {base}/admin/update-diagnostics
 - inspect proxied update diagnostics: POST {base}/admin/update-diagnostics/proxy
@@ -439,6 +444,10 @@ def _machine_name(value: str) -> str:
     return value
 
 
+def _local_machine_name() -> str | None:
+    return next((str(m.get("name")) for m in servers() if _is_local_host(str(m.get("ip") or ""))), None)
+
+
 def _caller_machine(request: Request) -> str | None:
     """Inventory name of the machine a request comes from (by its tailnet IP; loopback = here)."""
     ip = (request.client.host if request.client else "") or ""
@@ -549,6 +558,8 @@ def claude_start(payload: ClaudeStartRequest, request: Request) -> dict[str, Any
     # and scripts can't from a page; a deliberate curl can, so this is a guard rail.
     if payload.autonomous and request.headers.get("sec-fetch-site") != "same-origin":
         raise HTTPException(status_code=403, detail="autonomous starts are only allowed from the RemoteRider page")
+    if payload.task_id:
+        _queue_waiting(payload.task_id)
     workspace = _control_workspace(payload.workspace)
     tmux_session = _claude_workspace_tmux(workspace) or payload.workspace
     host = (workspace.get("machine") or {}).get("host") or ""
@@ -578,6 +589,10 @@ def claude_start(payload: ClaudeStartRequest, request: Request) -> dict[str, Any
         if payload.priority:
             _set_claude_priority(session_id, None)
         raise
+    if payload.task_id:
+        _queue_hand_off(payload.task_id, {
+            "machine": _machine_name(host), "session_id": session_id, "name": name or label, "folder": folder,
+        }, f"started in {workspace.get('display') or workspace.get('name')}")
     return {
         "workspace": workspace.get("name"),
         "machine": _machine_name(host),
@@ -585,6 +600,32 @@ def claude_start(payload: ClaudeStartRequest, request: Request) -> dict[str, Any
         "window": result.get("window"),
         "session_id": session_id,
     }
+
+
+@app.post("/claude/send")
+def claude_send(payload: ClaudeSendRequest) -> dict[str, Any]:
+    """Type a prompt into a running Claude session on this machine (Send to)."""
+    _require_control_api()
+    _require_runtime_api()
+    if payload.task_id:
+        _queue_waiting(payload.task_id)
+    row = next((r for r in _list_claude_sessions(_local_workspaces())
+                if r["session_id"] == payload.session_id), None)
+    if row is None:
+        raise HTTPException(status_code=404, detail="that session isn't running any more")
+    if not row.get("tmux_pane"):
+        raise HTTPException(status_code=409, detail="that session has no terminal to type into "
+                            "(a background session: open it first)")
+    if not _send_to_pane(row["tmux_pane"], payload.prompt):
+        raise HTTPException(status_code=500, detail="could not type into its terminal")
+    who = row.get("title") or row.get("name") or payload.session_id[:8]
+    if payload.task_id:
+        _queue_hand_off(payload.task_id, {
+            "machine": _local_machine_name(),
+            "session_id": payload.session_id, "name": who, "folder": row.get("cwd"),
+        }, f"sent to {who}")
+    return {"session_id": payload.session_id, "workspace": row.get("workspace"),
+            "window": row.get("tmux_window"), "title": who}
 
 
 _QUEUE_REAP_EVERY_S = 30
@@ -620,6 +661,19 @@ def _queue_call(fn, *args, **kwargs):
         return fn(*args, **kwargs)
     except _queue.QueueError as exc:
         raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
+
+
+def _queue_waiting(task_id: str) -> None:
+    task = _queue_call(_queue.get, task_id)
+    if task.get("status") != "waiting":
+        raise HTTPException(status_code=409, detail=f"that task is {task.get('status')} now, not waiting")
+
+
+def _queue_hand_off(task_id: str, taker: dict[str, Any], note: str) -> None:
+    try:
+        _queue.hand_off(task_id, taker, note)
+    except _queue.QueueError:
+        pass  # taken meanwhile; the run itself already happened
 
 
 @app.get("/queue")
