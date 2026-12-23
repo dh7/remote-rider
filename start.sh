@@ -173,7 +173,10 @@ if [[ "$DISABLE_TERMINAL" == "0" ]]; then
     echo "  tmux    -> not found, falling back to plain shell" >&2
   fi
 
-  "$TTYD_BIN" -W "${TERM_URLARG_FLAG[@]}" -i "$BIND_HOST" -p "$TERM_PORT" "${TERM_CMD[@]}" > "$LOG_DIR/ttyd.log" 2>&1 &
+  TTYD_INDEX="$(./ttyd-index.sh "$TTYD_BIN" "$LOG_DIR/ttyd-index.html")"
+  TTYD_INDEX_ARGS=()
+  [[ -n "$TTYD_INDEX" ]] && TTYD_INDEX_ARGS=(-I "$TTYD_INDEX")
+  "$TTYD_BIN" -W "${TERM_URLARG_FLAG[@]}" -i "$BIND_HOST" -p "$TERM_PORT" ${TTYD_INDEX_ARGS[@]+"${TTYD_INDEX_ARGS[@]}"} "${TERM_CMD[@]}" > "$LOG_DIR/ttyd.log" 2>&1 &
   echo "$!" > "$PID_DIR/ttyd.pid"
   echo "  ttyd    -> http://$PUBLIC_HOST:$TERM_PORT"
   if [[ "$TERM_BACKEND" == "tmux" ]]; then

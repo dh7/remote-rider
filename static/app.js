@@ -1025,6 +1025,21 @@ function activateFrame(frameId) {
   if (frame) frame.classList.add('active');
 }
 
+// After the user switches to a frame: move keyboard focus into it and ask a
+// terminal (ttyd-bridge.js) to refit, focus and reconnect if it dropped. Only on
+// user actions, never on background re-renders, so it can't steal focus.
+function wakeFrame(frameId) {
+  const frame = document.getElementById(frameId);
+  if (!frame || frame.tagName !== 'IFRAME') return;
+  frame.focus();
+  try { frame.contentWindow.postMessage({ rr: 'wake' }, '*'); } catch (_) {}
+}
+
+function wakeActiveFrame() {
+  const frame = document.querySelector('#frames iframe.active');
+  if (frame) wakeFrame(frame.id);
+}
+
 async function selectSession(server) {
   state.activeSession = server.name;
   saveUIState();
@@ -1288,6 +1303,7 @@ async function openLatestRow(row) {
     }
   }
   await focusWorkspace(row.workspace, tmuxWindow);
+  wakeActiveFrame();
 }
 
 function buildLatestRow(row) {
@@ -2479,7 +2495,7 @@ function renderSidebar() {
 
     const main = document.createElement('button');
     main.className = 'session-main' + (server.name === state.activeSession ? ' active' : '');
-    main.onclick = () => selectSession(server);
+    main.onclick = () => selectSession(server).then(wakeActiveFrame);
 
     const dot = document.createElement('span');
     dot.className = 'session-dot';
@@ -2576,6 +2592,7 @@ async function renderTabs(server, refreshLive = true) {
       state.activeTabBySession[server.name] = panel.id || panel.label;
       saveUIState();
       activateFrame(frameId);
+      wakeFrame(frameId);
     };
     tabs.appendChild(btn);
 

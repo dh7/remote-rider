@@ -165,7 +165,11 @@ export RR_CONTROL="${RR_CONTROL:-http://100.119.43.10:7000}"
 export RUN_MODE="$HUB_MODE"
 
 if [[ -n "$TTYD_BIN" ]]; then
-  "$TTYD_BIN" -W -a -i "$HOST" -p "$TERM_PORT" ./terminal-entry.sh > "$LOG_DIR/ttyd.log" 2>&1 &
+  # ttyd's page plus the control page's wake bridge (refit/focus/reconnect on switch).
+  TTYD_INDEX="$(./ttyd-index.sh "$TTYD_BIN" "$LOG_DIR/ttyd-index.html")"
+  TTYD_INDEX_ARGS=()
+  [[ -n "$TTYD_INDEX" ]] && TTYD_INDEX_ARGS=(-I "$TTYD_INDEX")
+  "$TTYD_BIN" -W -a -i "$HOST" -p "$TERM_PORT" ${TTYD_INDEX_ARGS[@]+"${TTYD_INDEX_ARGS[@]}"} ./terminal-entry.sh > "$LOG_DIR/ttyd.log" 2>&1 &
   echo "$!" > "$PID_DIR/ttyd.pid"
   echo "  ttyd      -> http://$HOST:$TERM_PORT"
 else
