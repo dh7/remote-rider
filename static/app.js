@@ -1537,19 +1537,27 @@ function fillTaskWorkspaces() {
   els.workspace.value = rows.some((w) => w.name === current) ? current : '';
 }
 
-// Running sessions on this computer that have a terminal to type into; the chosen
-// workspace's sessions first, then most recently active.
+// Send to: running sessions with a terminal, only in the chosen workspace on the
+// chosen computer. Session listing is local, so other computers have none.
 function fillTaskSessions() {
   const els = taskEls();
   const current = els.session.value;
   const ws = els.workspace.value;
-  const rows = latestRows.filter((r) => r.tmux_pane && !r.background)
-    .sort((a, b) => (b.workspace === ws) - (a.workspace === ws) || b.last_active - a.last_active);
-  const options = [['', rows.length ? 'Choose a session…' : 'No running session with a terminal']]
+  const local = (taskOptions?.machines || []).find((m) => m.local);
+  const machine = els.machine.value;
+  let empty = 'Choose a workspace first';
+  let rows = [];
+  if (machine && local && machine !== local.name) {
+    empty = `Not available for ${machine} (only ${local.name} sessions)`;
+  } else if (ws) {
+    rows = latestRows.filter((r) => r.tmux_pane && !r.background && r.workspace === ws)
+      .sort((a, b) => b.last_active - a.last_active);
+    empty = 'No running session in this workspace';
+  }
+  const options = [['', rows.length ? 'Choose a session…' : empty]]
     .concat(rows.map((r) => {
-      const where = r.workspace_display || (r.tmux_session ? `tmux ${r.tmux_session}` : '');
       const what = r.title || r.name || r.session_id.slice(0, 8);
-      return [r.session_id, `${where} › ${r.tmux_window_name || '?'} · ${what}`.slice(0, 110)];
+      return [r.session_id, `${r.tmux_window_name || '?'} · ${what}`.slice(0, 110)];
     }));
   els.session.replaceChildren(...options.map(([value, label]) => {
     const option = document.createElement('option');
@@ -1558,6 +1566,7 @@ function fillTaskSessions() {
     return option;
   }));
   els.session.value = rows.some((r) => r.session_id === current) ? current : '';
+  els.session.disabled = !rows.length;
 }
 
 function selectedTaskWorkspace() {
