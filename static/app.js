@@ -1399,8 +1399,8 @@ function renderLatest() {
   if (pickerOpen()) return;
   renderLatestControls();
 
-  // Pinned sessions: always on top, whatever the filters, oldest pin first.
-  const pinnedRows = latestPins.map((id) => latestRows.find((r) => r.session_id === id)).filter(Boolean);
+  // Pinned sessions: always on top, whatever the filters, in the same order as the rest.
+  const pinnedRows = sortLatest(latestRows.filter((r) => latestPins.includes(r.session_id)));
   const rows = filterLatest(sortLatest(latestRows.filter((r) => !latestPins.includes(r.session_id))));
   const items = [];
   if (pinnedRows.length) {
